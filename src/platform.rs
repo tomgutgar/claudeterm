@@ -6,6 +6,7 @@
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use anyhow::{Result, bail};
 
@@ -95,6 +96,20 @@ pub fn started_near(pid: u32, unix: i64) -> bool {
     start_unix(pid).is_some_and(|s| (s - unix).abs() <= SLACK)
 }
 
+/// System boot time (Unix seconds) from `/proc/stat`, cached once per process.
+fn boot_time() -> Option<i64> {
+    static BOOT: OnceLock<Option<i64>> = OnceLock::new();
+    *BOOT.get_or_init(|| {
+        std::fs::read_to_string("/proc/stat").ok().and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("btime "))?
+                .trim()
+                .parse::<i64>()
+                .ok()
+        })
+    })
+}
+
 /// When a live process started, Unix seconds.
 fn start_unix(pid: u32) -> Option<i64> {
     if WIN {
@@ -113,14 +128,7 @@ fn start_unix(pid: u32) -> Option<i64> {
                     .parse::<i64>()
                     .ok()
             });
-        let boot = std::fs::read_to_string("/proc/stat").ok().and_then(|s| {
-            s.lines()
-                .find_map(|l| l.strip_prefix("btime "))?
-                .trim()
-                .parse::<i64>()
-                .ok()
-        });
-        ticks.zip(boot).map(|(t, b)| b + t / 100)
+        ticks.zip(boot_time()).map(|(t, b)| b + t / 100)
     }
 }
 
@@ -357,7 +365,7 @@ pub fn open_cli(prog: &str, cwd: &str, args: &[&str]) -> Vec<String> {
             "-f",
             "sh",
             "-c",
-            r#"cd "$0" && exec ${CCT_TERMINAL:-kitty} "$@""#,
+            r#"cd -- "$0" && exec ${CCT_TERMINAL:-kitty} "$@""#,
             cwd,
             prog,
         ])
@@ -401,7 +409,7 @@ $m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShel
             return;
         }
         let _ = Command::new("notify-send")
-            .args(["-a", "claudeterm", &title, &body])
+            .args(["-a", "claudeterm", "--", &title, &body])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();

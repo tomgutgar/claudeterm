@@ -18,7 +18,8 @@
 //! see `live_sessions`.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -49,14 +50,27 @@ pub struct State {
     in_turn: HashMap<String, bool>,
     /// Each session's directory.
     dirs: HashMap<String, PathBuf>,
-    /// Model alias → its context window, from config.toml.
+    /// Model alias → its context window, from config.toml (cached by mtime).
     windows: HashMap<String, u64>,
+    config_mtime: Option<SystemTime>,
+    /// sessionId → workDir, from session_index.jsonl (cached by mtime).
+    index: HashMap<String, String>,
+    index_mtime: Option<SystemTime>,
 }
 
 pub fn refresh(st: &mut Store) {
-    let index = session_index(&st.root);
-    st.kimi.windows =
-        context_windows(&fs::read_to_string(st.root.join("config.toml")).unwrap_or_default());
+    let idx_path = st.root.join("session_index.jsonl");
+    let idx_mtime = fs::metadata(&idx_path).and_then(|m| m.modified()).ok();
+    if idx_mtime != st.kimi.index_mtime {
+        st.kimi.index = session_index(&st.root);
+        st.kimi.index_mtime = idx_mtime;
+    }
+    let cfg_path = st.root.join("config.toml");
+    let cfg_mtime = fs::metadata(&cfg_path).and_then(|m| m.modified()).ok();
+    if cfg_mtime != st.kimi.config_mtime {
+        st.kimi.windows = context_windows(&fs::read_to_string(&cfg_path).unwrap_or_default());
+        st.kimi.config_mtime = cfg_mtime;
+    }
     let Ok(buckets) = fs::read_dir(st.root.join("sessions")) else {
         st.live.clear();
         return;
@@ -73,7 +87,8 @@ pub fn refresh(st: &mut Store) {
             else {
                 continue;
             };
-            read_state(st, &id, &sdir, index.get(&id));
+            let indexed = st.kimi.index.get(&id).cloned();
+            read_state(st, &id, &sdir, indexed.as_deref());
             st.kimi.dirs.insert(id.clone(), sdir.clone());
             let Ok(agents) = fs::read_dir(sdir.join("agents")) else {
                 continue;
@@ -149,7 +164,7 @@ fn mtime(p: &Path) -> SystemTime {
 }
 
 /// Title and directory from `state.json`, when it changes.
-fn read_state(st: &mut Store, id: &str, sdir: &Path, indexed: Option<&String>) {
+fn read_state(st: &mut Store, id: &str, sdir: &Path, indexed: Option<&str>) {
     let path = sdir.join("state.json");
     let changed = mtime(&path);
     let s = st
@@ -163,7 +178,7 @@ fn read_state(st: &mut Store, id: &str, sdir: &Path, indexed: Option<&String>) {
     if s.cwd.is_empty()
         && let Some(w) = indexed
     {
-        s.cwd = w.clone();
+        s.cwd = w.to_string();
     }
     if st.kimi.states.get(&path) == Some(&changed) {
         return;
@@ -233,7 +248,9 @@ fn ingest(st: &mut Store, id: &str, agent: &str, line: &str) {
                 .filter(|m| !m.is_empty())
                 .unwrap_or("kimi")
                 .to_string();
-            let s = st.sessions.get_mut(id).unwrap();
+            let Some(s) = st.sessions.get_mut(id) else {
+                return;
+            };
             if main {
                 s.last = Some(ts);
                 s.model = model.clone();
@@ -252,8 +269,8 @@ fn ingest(st: &mut Store, id: &str, agent: &str, line: &str) {
         }
         "turn.prompt" if main => {
             st.kimi.in_turn.insert(id.to_string(), true);
-            let s = st.sessions.get_mut(id).unwrap();
-            if s.title.is_empty()
+            if let Some(s) = st.sessions.get_mut(id)
+                && s.title.is_empty()
                 && from_user(&v["origin"])
                 && let Some(t) = text_of(&v["input"])
             {
@@ -262,8 +279,9 @@ fn ingest(st: &mut Store, id: &str, agent: &str, line: &str) {
         }
         // Older wires only say the directory here.
         "config.update" if main => {
-            let s = st.sessions.get_mut(id).unwrap();
-            if s.cwd.is_empty() {
+            if let Some(s) = st.sessions.get_mut(id)
+                && s.cwd.is_empty()
+            {
                 s.cwd = v["cwd"].as_str().unwrap_or("").to_string();
             }
         }
@@ -409,7 +427,9 @@ fn tool_line(name: &str, args: &Value) -> String {
 /// kimi streams each answer as `content.part` loop events between a
 /// `step.begin` and a `step.end`: their text is joined into one message.
 pub fn transcript(path: &Path) -> String {
-    let text = fs::read_to_string(path).unwrap_or_default();
+    let Ok(file) = File::open(path) else {
+        return crate::i18n::tr("(sin mensajes)", "(no messages)").into();
+    };
     let you = crate::i18n::tr("» tú", "» you");
     let mut out = Vec::new();
     let mut answer = String::new();
@@ -419,8 +439,8 @@ pub fn transcript(path: &Path) -> String {
         }
         answer.clear();
     };
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let e = &v["event"];

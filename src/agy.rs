@@ -168,7 +168,8 @@ fn read_conversations(st: &mut Store) {
     let Ok(entries) = fs::read_dir(st.root.join("conversations")) else {
         return;
     };
-    let titles = prompts(&st.root);
+    // Lazy: history.jsonl is only read if a conversation changed and has no annotation title.
+    let mut titles: Option<HashMap<String, String>> = None;
     for p in entries.flatten().map(|e| e.path()) {
         if p.extension().is_none_or(|e| e != "db") {
             continue;
@@ -177,17 +178,24 @@ fn read_conversations(st: &mut Store) {
             continue;
         };
         let mtime = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
-        let changed = mtime(&p).max(mtime(&p.with_extension("db-wal")));
-        if changed.is_none() || st.agy.dbs.get(&p).copied() == changed {
+        let Some(changed) = mtime(&p).max(mtime(&p.with_extension("db-wal"))) else {
+            continue;
+        };
+        if st.agy.dbs.get(&p).copied() == Some(changed) {
             continue;
         }
         // Locked mid-write: try again on the next refresh.
         let Some((mut sess, recs, status)) = read_db(&p, &id) else {
             continue;
         };
-        st.agy.dbs.insert(p.clone(), changed.unwrap());
+        st.agy.dbs.insert(p.clone(), changed);
         sess.title = title(&st.root, &id)
-            .or_else(|| titles.get(&id).cloned())
+            .or_else(|| {
+                titles
+                    .get_or_insert_with(|| prompts(&st.root))
+                    .get(&id)
+                    .cloned()
+            })
             .unwrap_or_default();
         st.agy.last_status.insert(id.clone(), status);
         st.recs.retain(|r| r.session != id);

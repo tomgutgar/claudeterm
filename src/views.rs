@@ -370,9 +370,8 @@ impl View for Sessions {
             .collect();
         past.sort_by_key(|s| std::cmp::Reverse(s.last));
         for sess in past {
-            let when = sess
-                .last
-                .unwrap()
+            let Some(last) = sess.last else { continue };
+            let when = last
                 .with_timezone(&Local)
                 .format(tr("%d/%m %H:%M", "%b %d %H:%M"));
             rows.push((
@@ -429,6 +428,13 @@ impl View for Sessions {
                 text: s(tr(
                     "Esa sesión ya está abierta en otra terminal: reanudarla la duplicaría.",
                     "That session is already open in another terminal: resuming it would run it twice.",
+                )),
+            },
+            KeyCode::Char('o') if !valid_session_id(&id) => Action::Show {
+                title: s(tr("No se puede reanudar", "Can't resume")),
+                text: s(tr(
+                    "El identificador de sesión contiene caracteres no válidos.",
+                    "The session identifier contains invalid characters.",
                 )),
             },
             KeyCode::Char('o') => open_here(self.cli, &r.cwd, &[self.cli.resume_flag(), &id]),
@@ -496,6 +502,7 @@ impl View for Agents {
     }
 
     fn refresh(&mut self, st: &Store) {
+        let money = |usd: f64| cost(self.cli, usd);
         let per = tally(st, |r| r.agent.as_deref());
         let mut agents: Vec<_> = st.agents.values().collect();
         agents.sort_by_key(|a| std::cmp::Reverse(a.mtime));
@@ -767,6 +774,7 @@ impl View for Worktrees {
                     main,
                     s("worktree"),
                     s("remove"),
+                    s("--"),
                     path.clone(),
                 ],
                 confirm: Some(crate::tr!(
@@ -857,7 +865,11 @@ impl View for UsageView {
 
         let mut ts: Vec<DateTime<Utc>> = st.recs.iter().map(|r| r.ts).collect();
         ts.sort();
-        let limits = data::read_limits().unwrap_or_default();
+        let limits = if self.cli == Cli::Claude {
+            data::read_limits().unwrap_or_default()
+        } else {
+            data::Limits::default()
+        };
         // With the official figure (statusline) the block starts 5 h before its
         // reset; without it, it's estimated from the messages.
         let official = limits
@@ -1080,8 +1092,8 @@ impl View for UsageView {
                 Rect {
                     x: logo.x + 1,
                     y: logo.y + 1,
-                    width: 10,
-                    height: 5,
+                    width: 10.min(logo.width.saturating_sub(1)),
+                    height: 5.min(logo.height.saturating_sub(1)),
                 },
             );
             rest
@@ -1235,6 +1247,14 @@ impl View for UsageView {
     }
 }
 
+/// Session identifiers safe to pass on the command line (including Windows `cmd /k`).
+fn valid_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 /// Branch names accepted for a new worktree. Stricter than git on purpose:
 /// the name also becomes part of a directory name on Windows and Linux.
 pub fn valid_branch(b: &str) -> bool {
@@ -1299,6 +1319,20 @@ mod tests {
             "", "-b", "a b", "a..b", "a/", ".x", "x.lock", "a\\b", "c:x", "a//b",
         ] {
             assert!(!valid_branch(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn session_ids() {
+        for ok in [
+            "019a0000-0000-7000-8000-000000000001",
+            "sample-main",
+            "agy_123.4",
+        ] {
+            assert!(valid_session_id(ok), "{ok}");
+        }
+        for bad in ["", "-flag", "a&calc", "a;rm", "a|b", "a b", "a/b"] {
+            assert!(!valid_session_id(bad), "{bad}");
         }
     }
 

@@ -270,7 +270,7 @@ impl Session {
         } else {
             context_window(&self.model)
         };
-        self.context * 100 / w.max(1)
+        self.context.saturating_mul(100) / w.max(1)
     }
 }
 
@@ -601,11 +601,12 @@ impl Store {
             let _ = fs::create_dir_all(dir);
         }
         // Write elsewhere and rename: an interrupted write can't lose the history.
-        let tmp = path.with_extension("json.tmp");
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         if let Ok(json) = serde_json::to_string_pretty(&rows)
             && fs::write(&tmp, json).is_ok()
+            && fs::rename(&tmp, path).is_err()
         {
-            let _ = fs::rename(&tmp, path);
+            let _ = fs::remove_file(&tmp);
         }
     }
 
@@ -780,8 +781,8 @@ impl Store {
             && l.kind == "user"
             && !l.meta
             && let Some(t) = first_prompt(line)
+            && let Some(s) = self.sessions.get_mut(session)
         {
-            let s = self.sessions.get_mut(session).unwrap();
             s.title = t;
             if s.cwd.is_empty() {
                 s.cwd = l.cwd.clone();
@@ -919,10 +920,17 @@ fn first_prompt(line: &str) -> Option<String> {
 
 /// Truncates to `n` characters (not bytes: there are accents).
 pub fn clip(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
+    if n == 0 {
+        return String::new();
+    }
+    let mut it = s.char_indices();
+    let Some((cut, _)) = it.nth(n - 1) else {
+        return s.to_string();
+    };
+    if it.next().is_none() {
         s.to_string()
     } else {
-        format!("{}…", s.chars().take(n - 1).collect::<String>())
+        format!("{}…", &s[..cut])
     }
 }
 
@@ -1033,7 +1041,7 @@ pub fn last_block_start(ts: &[DateTime<Utc>]) -> Option<DateTime<Utc>> {
 /// The last `max` messages of a transcript, readable.
 pub fn transcript(path: &Path, max: usize) -> String {
     // A freshly opened session has no transcript until the first message.
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(file) = File::open(path) else {
         return tr(
             "(sesión sin mensajes todavía)",
             "(no messages in this session yet)",
@@ -1041,8 +1049,8 @@ pub fn transcript(path: &Path, max: usize) -> String {
         .into();
     };
     let mut out: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         if v["isMeta"] == true {
@@ -1349,6 +1357,16 @@ mod tests {
         assert!(load_history(&path).1);
         assert!(!path.exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clip_unicode_and_zero() {
+        assert_eq!(clip("hola", 0), "");
+        assert_eq!(clip("hola", 1), "…");
+        assert_eq!(clip("hola", 4), "hola");
+        assert_eq!(clip("hola!", 4), "hol…");
+        assert_eq!(clip("ñandú", 4), "ñan…");
+        assert_eq!(clip("ñandú", 5), "ñandú");
     }
 
     #[test]

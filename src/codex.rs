@@ -99,7 +99,9 @@ pub fn refresh(st: &mut Store) {
         } else {
             let mut off = st.codex.threads[&id].off;
             new_lines(&path, &mut off, |line| ingest(st, &id, line));
-            st.codex.threads.get_mut(&id).unwrap().off = off;
+            if let Some(t) = st.codex.threads.get_mut(&id) {
+                t.off = off;
+            }
         }
         let in_turn = st.codex.threads[&id].in_turn;
         if let Some(a) = st.agents.get_mut(&id) {
@@ -152,7 +154,9 @@ fn read_zst(st: &mut Store, id: &str, path: &Path) {
         ingest(st, id, line.trim_end());
     }
     // Anything non-zero: it's been read.
-    st.codex.threads.get_mut(id).unwrap().off = 1;
+    if let Some(t) = st.codex.threads.get_mut(id) {
+        t.off = 1;
+    }
 }
 
 fn zst_reader(path: &Path) -> Option<BufReader<Box<dyn Read>>> {
@@ -182,7 +186,9 @@ fn ingest(st: &mut Store, id: &str, line: &str) {
     let ts = v["timestamp"]
         .as_str()
         .and_then(|t| t.parse::<DateTime<Utc>>().ok());
-    let t = st.codex.threads.get_mut(id).unwrap();
+    let Some(t) = st.codex.threads.get_mut(id) else {
+        return;
+    };
     match (
         v["type"].as_str().unwrap_or(""),
         p["type"].as_str().unwrap_or(""),

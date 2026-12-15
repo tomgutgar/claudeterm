@@ -2,6 +2,7 @@
 //! (Hub): this PC at the root, each open session below it, and under each one
 //! its subagents and background shells.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
 use ratatui::Frame;
@@ -163,27 +164,39 @@ fn resample(p: &ColorPx, w: usize, h: usize) -> ColorPx {
 }
 
 /// The logo at the size of Claude's: 9×3 characters, or 36×12 when `big`.
-/// `up`: floating half a character higher (its animation).
-fn agy_pixels(big: bool, up: bool) -> ColorPx {
-    let (w, h) = if big { (36, 24) } else { (9, 6) };
-    let mut p = resample(&agy_original(), w, h);
-    if up {
-        p.remove(0);
-        p.push(vec![None; w]);
-    }
-    p
+/// `up`: floating half a character higher (its animation). Cached: resampled once.
+fn agy_pixels(big: bool, up: bool) -> &'static ColorPx {
+    static CACHE: OnceLock<[ColorPx; 4]> = OnceLock::new();
+    let all = CACHE.get_or_init(|| {
+        let orig = agy_original();
+        let make = |big, up| {
+            let (w, h) = if big { (36, 24) } else { (9, 6) };
+            let mut p = resample(&orig, w, h);
+            if up {
+                p.remove(0);
+                p.push(vec![None; w]);
+            }
+            p
+        };
+        [
+            make(false, false),
+            make(false, true),
+            make(true, false),
+            make(true, true),
+        ]
+    });
+    &all[(big as usize) * 2 + (up as usize)]
 }
 
 /// Codex's logo: 24×24 (12 rows, Claude's big height) or, small, 8×8 (4 rows:
 /// at Claude's 6 pixels it's just a blob). Each small pixel is lit if most
 /// of its 3×3 block is. `up`: floating half a
-/// character higher (its animation).
-fn openai_pixels(big: bool, up: bool) -> Px {
-    let full = px(&OPENAI);
-    let mut p = if big {
-        full
-    } else {
-        (0..8)
+/// character higher (its animation). Cached: rasterised once.
+fn openai_pixels(big: bool, up: bool) -> &'static Px {
+    static CACHE: OnceLock<[Px; 4]> = OnceLock::new();
+    let all = CACHE.get_or_init(|| {
+        let full = px(&OPENAI);
+        let small: Px = (0..8)
             .map(|y| {
                 (0..8)
                     .map(|x| {
@@ -194,14 +207,16 @@ fn openai_pixels(big: bool, up: bool) -> Px {
                     })
                     .collect()
             })
-            .collect()
-    };
-    if up {
-        let w = p[0].len();
-        p.remove(0);
-        p.push(vec![false; w]);
-    }
-    p
+            .collect();
+        let shift = |mut p: Px| {
+            let w = p[0].len();
+            p.remove(0);
+            p.push(vec![false; w]);
+            p
+        };
+        [small.clone(), shift(small), full.clone(), shift(full)]
+    });
+    &all[(big as usize) * 2 + (up as usize)]
 }
 
 /// Draws coloured pixels as half blocks; transparent ones leave what's behind.
@@ -333,7 +348,7 @@ fn icon(kind: Kind, busy: bool, ms: u128, big: bool) -> Vec<String> {
             }
             quad(&scale(&p, if big { 4 } else { 1 }))
         }
-        Kind::Cli(Cli::Codex) => half(&openai_pixels(big, alt)),
+        Kind::Cli(Cli::Codex) => half(openai_pixels(big, alt)),
         // Its shape, for the layout; `paint` draws it in colour on top.
         Kind::Cli(Cli::Agy) => half(
             &agy_pixels(big, alt)
@@ -474,19 +489,21 @@ impl View for Picker {
             let style = Style::default().fg(cli.color());
             if cli == Cli::Agy {
                 let up = alt_frame(busy > 0, ms);
-                paint(f.buffer_mut(), inner, x, y, &agy_pixels(big, up));
+                paint(f.buffer_mut(), inner, x, y, agy_pixels(big, up));
             } else {
                 for (j, l) in lines.iter().enumerate() {
                     put(f.buffer_mut(), inner, x, y + j as i32, l, style);
                 }
             }
-            let status = Paragraph::new(busy_text(n, busy))
-                .style(Style::default().fg(if n > 0 { Color::Gray } else { DIM }))
-                .centered();
-            let sy = (y + h as i32 + 1)
-                .min(inner.bottom() as i32 - 1)
-                .max(inner.y as i32);
-            f.render_widget(status, Rect::new(inner.x, sy as u16, inner.width, 1));
+            if inner.height > 0 {
+                let status = Paragraph::new(busy_text(n, busy))
+                    .style(Style::default().fg(if n > 0 { Color::Gray } else { DIM }))
+                    .centered();
+                let sy = (y + h as i32 + 1)
+                    .min(inner.bottom() as i32 - 1)
+                    .max(inner.y as i32);
+                f.render_widget(status, Rect::new(inner.x, sy as u16, inner.width, 1));
+            }
         }
     }
 
@@ -1003,7 +1020,7 @@ impl View for Hub {
                     tree,
                     x,
                     oy + p.y,
-                    &agy_pixels(false, alt_frame(node.busy, ms)),
+                    agy_pixels(false, alt_frame(node.busy, ms)),
                 );
             } else {
                 for (j, l) in p.lines.iter().enumerate() {
@@ -1141,17 +1158,17 @@ mod tests {
         assert_eq!(quad(&px(&KIMI)), [" ▐█▛█▛█▌ ", " ▐█████▌ ", "         "]);
         // Codex's: as tall as Claude's big one, and recognisable small.
         assert_eq!(
-            half(&openai_pixels(true, false)).len(),
+            half(openai_pixels(true, false)).len(),
             quad(&scale(&px(&CLAWD), 4)).len()
         );
         assert_eq!(
-            half(&openai_pixels(false, false)),
+            half(openai_pixels(false, false)),
             [" ▄▀█▀ ▄ ", "█   ▀█ ▀", "▄ █▄   █", " ▀ ▄█▄▀ "]
         );
         // Antigravity's is shown at the size of Claude's, small and big.
         let claude = |k| quad(&scale(&px(&CLAWD), k));
         for (big, k) in [(false, 1), (true, 4)] {
-            let agy = shape(&agy_pixels(big, false));
+            let agy = shape(agy_pixels(big, false));
             assert_eq!(
                 (width(&agy), agy.len()),
                 (width(&claude(k)), claude(k).len())

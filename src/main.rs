@@ -639,6 +639,10 @@ impl App {
             Some(_) => centered(f.area(), 60, 25),
             None => Rect::default(),
         };
+        if self.overlay.is_some() {
+            // Modal overlay: background tabs and header buttons must not be clickable.
+            self.hits.clear();
+        }
         match &mut self.overlay {
             Some(Overlay::Pane {
                 title,

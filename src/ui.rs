@@ -91,7 +91,7 @@ pub fn fmt_tokens(n: u64) -> String {
 
 struct Row {
     line: Line<'static>,
-    text: String,
+    text_lower: String,
     id: String,
 }
 
@@ -122,7 +122,11 @@ impl ListView {
             .into_iter()
             .map(|(line, id)| {
                 let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-                Row { line, text, id }
+                Row {
+                    line,
+                    text_lower: text.to_lowercase(),
+                    id,
+                }
             })
             .collect();
         self.clamp();
@@ -132,7 +136,7 @@ impl ListView {
         let f = self.filter.to_lowercase();
         self.items
             .iter()
-            .filter(|r| f.is_empty() || r.text.to_lowercase().contains(&f))
+            .filter(|r| f.is_empty() || r.text_lower.contains(&f))
             .collect()
     }
 
