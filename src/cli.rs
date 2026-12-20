@@ -111,20 +111,60 @@ pub fn statusline() -> Result<()> {
             let _ = fs::remove_file(&tmp);
         }
     }
+    // Apple-style: bold model, then thin gauges (dim label, coloured bar and %),
+    // separated by whitespace only.
     let mut parts: Vec<String> = Vec::new();
     if let Some(m) = v["model"]["display_name"].as_str() {
-        parts.push(m.to_string());
+        parts.push(format!("\x1b[1;38;2;245;245;247m{m}\x1b[0m"));
+    }
+    // Effort: just its name, coloured by intensity (green → purple).
+    // Absent if the model has no effort.
+    if let Some(e) = v["effort"]["level"].as_str() {
+        let ((r, g, b), name) = match e {
+            "low" => ((48, 209, 88), tr("bajo", "low")),
+            "medium" => ((255, 214, 10), tr("medio", "medium")),
+            "high" => ((255, 159, 10), tr("alto", "high")),
+            "xhigh" => ((255, 69, 58), tr("muy alto", "extra high")),
+            "max" => ((191, 90, 242), tr("máximo", "max")),
+            other => ((142, 142, 147), other),
+        };
+        parts.push(format!(
+            "\x1b[38;2;142;142;147m{} \x1b[38;2;{r};{g};{b}m{name}\x1b[0m",
+            tr("Esfuerzo", "Effort")
+        ));
     }
     if let Some(c) = v["context_window"]["used_percentage"].as_f64() {
-        parts.push(format!("ctx {c:.0}%"));
+        parts.push(gauge(tr("Contexto", "Context"), c));
     }
-    for (key, name) in [("five_hour", "5h"), ("seven_day", "7d")] {
+    for (key, name) in [("five_hour", "5 h"), ("seven_day", tr("Semanal", "Weekly"))] {
         if let Some(p) = limits[key]["used_percentage"].as_f64() {
-            parts.push(format!("{name} {p:.0}%"));
+            parts.push(gauge(name, p));
         }
     }
-    println!("{}", parts.join(" · "));
+    println!("{}", parts.join("   "));
     Ok(())
+}
+
+/// `label ◔ 42%` in ANSI truecolor: grey label, then a ring that fills in
+/// eighths (Nerd Font circle slices) and the %, both in an Apple system colour
+/// (green < 50 %, orange < 80 %, red). Empty ring in grey.
+fn gauge(label: &str, pct: f64) -> String {
+    const RING: [char; 9] = [
+        '\u{F0766}', '\u{F0A9E}', '\u{F0A9F}', '\u{F0AA0}', '\u{F0AA1}', '\u{F0AA2}',
+        '\u{F0AA3}', '\u{F0AA4}', '\u{F0AA5}',
+    ];
+    let (r, g, b) = match pct {
+        p if p >= 80.0 => (255, 69, 58),
+        p if p >= 50.0 => (255, 159, 10),
+        _ => (48, 209, 88),
+    };
+    let i = ((pct.clamp(0.0, 100.0) / 100.0) * 8.0).round() as usize;
+    let ring = if i == 0 {
+        format!("\x1b[38;2;99;99;102m{}", RING[0])
+    } else {
+        format!("\x1b[38;2;{r};{g};{b}m{}", RING[i])
+    };
+    format!("\x1b[38;2;142;142;147m{label} {ring}\x1b[38;2;{r};{g};{b}m {pct:.0}%\x1b[0m")
 }
 
 /// One JSON line for a Waybar `custom/claude` module (`return-type: json`).
