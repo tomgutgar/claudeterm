@@ -3,6 +3,7 @@
 //! - `cct --statusline`: Claude Code's statusline. It is the only official way
 //!   to know the % used of the 5-hour and weekly limits.
 //! - `cct --waybar`: bar module (JSON with text, tooltip and class).
+//! - `cct --update`: pull and rebuild itself.
 
 use std::fs;
 use std::io::Read;
@@ -181,5 +182,42 @@ pub fn waybar() -> Result<()> {
         "{}",
         json!({ "text": text, "tooltip": tooltip.join("\n"), "class": class })
     );
+    Ok(())
+}
+
+/// `cct --update`: if the source it was built from is still a git clone on a
+/// branch, `git pull` there and reinstall from it; otherwise (e.g. installed
+/// with `cargo install --git`, whose checkout is detached) let cargo fetch the
+/// latest commit from GitHub and rebuild.
+pub fn update() -> Result<()> {
+    use std::path::Path;
+    use std::process::Command;
+    let run = |cmd: &mut Command| -> Result<()> {
+        if !cmd.status()?.success() {
+            anyhow::bail!("{:?}", cmd);
+        }
+        Ok(())
+    };
+    // Windows won't overwrite a running .exe, but it does let you rename it.
+    if cfg!(windows) {
+        let exe = std::env::current_exe()?;
+        let _ = fs::rename(&exe, exe.with_extension("old.exe"));
+    }
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let on_branch = Command::new("git")
+        .args(["-C", &src.to_string_lossy(), "symbolic-ref", "-q", "HEAD"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if on_branch {
+        println!("{} {}", tr("Actualizando desde", "Updating from"), src.display());
+        run(Command::new("git").arg("-C").arg(src).args(["pull", "--ff-only"]))?;
+        run(Command::new("cargo").args(["install", "--locked", "--force", "--path"]).arg(src))?;
+    } else {
+        run(Command::new("cargo").args([
+            "install", "--locked", "--force", "--git",
+            "https://github.com/tomgutgar/claudeterm",
+        ]))?;
+    }
+    println!("{}", tr("cct actualizado.", "cct updated."));
     Ok(())
 }

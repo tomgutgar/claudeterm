@@ -110,6 +110,7 @@ fn main() -> Result<()> {
         Some("--statusline") => return cli::statusline(),
         Some("--waybar") => return cli::waybar(),
         Some("--mini") => return cli::mini(),
+        Some("--update") => return cli::update(),
         Some("-V" | "--version") => {
             println!("cct {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -128,6 +129,7 @@ fn main() -> Result<()> {
                      --mini         ventana pequeña con el % de los límites\n  \
                      --statusline   statusline de Claude Code (lee JSON por stdin)\n  \
                      --waybar       módulo JSON para Waybar\n  \
+                     --update       actualiza cct (git pull + recompilar)\n  \
                      -V, --version  versión\n  \
                      -h, --help     esta ayuda",
                     "cct: terminal dashboard for Claude Code, Antigravity, Codex and Kimi Code\n\n\
@@ -140,6 +142,7 @@ fn main() -> Result<()> {
                      --mini         small window with the limits' %\n  \
                      --statusline   Claude Code statusline (reads JSON on stdin)\n  \
                      --waybar       JSON module for Waybar\n  \
+                     --update       update cct (git pull + rebuild)\n  \
                      -V, --version  version\n  \
                      -h, --help     this help",
                 )

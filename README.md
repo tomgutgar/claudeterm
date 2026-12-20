@@ -184,6 +184,7 @@ You need Rust (rustup) ≥ 1.88.
 
 ```bash
 cargo install --git https://github.com/tomgutgar/claudeterm   # puts `cct` in ~/.cargo/bin
+cct --update                                                 # later: git pull + rebuild (or reinstall from GitHub)
 cct
 ```
 
