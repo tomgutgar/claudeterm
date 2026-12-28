@@ -899,9 +899,23 @@ impl View for UsageView {
         });
 
         // Transcripts + what Claude Code already deleted but our history kept.
-        let all = || st.recs.iter().chain(&st.archived);
-        let first = all()
-            .map(|r| day(&r.ts))
+        // Day and cost are worked out once per reply: converting to local time
+        // is the slow part, and everything below needs it.
+        let all: Vec<(&data::Rec, NaiveDate, f64)> = st
+            .recs
+            .iter()
+            .chain(&st.archived)
+            .map(|r| (r, day(&r.ts), r.usage.cost(&r.model).unwrap_or(0.0)))
+            .collect();
+        let total = |keep: &dyn Fn(&data::Rec, NaiveDate) -> bool| {
+            sum(all
+                .iter()
+                .filter(|(r, d, _)| keep(r, *d))
+                .map(|&(r, _, c)| (r.usage, c)))
+        };
+        let first = all
+            .iter()
+            .map(|&(_, d, _)| d)
             .min()
             .map(|d| {
                 d.format(tr(" (desde %d/%m/%y)", " (since %b %d %Y)"))
@@ -909,9 +923,9 @@ impl View for UsageView {
             })
             .unwrap_or_default();
         let since = |d: i64| today - Duration::days(d);
-        let (tu, tc) = sum(all().filter(|r| day(&r.ts) == today).map(priced));
-        let (mu, mc) = sum(all().filter(|r| day(&r.ts) >= since(29)).map(priced));
-        let (au, ac) = sum(all().map(priced));
+        let (tu, tc) = total(&|_, d| d == today);
+        let (mu, mc) = total(&|_, d| d >= since(29));
+        let (au, ac) = total(&|_, _| true);
 
         // Estimated footprint. Week: the official window (reset − 7 days) or,
         // without statusline data, the last 7 days.
@@ -922,7 +936,7 @@ impl View for UsageView {
             .filter(|r| *r > Local::now())
             .map(|r| r.with_timezone(&Utc) - Duration::days(7))
             .unwrap_or(now - Duration::days(7));
-        let (wu, _) = sum(all().filter(|r| r.ts >= week_start).map(priced));
+        let (wu, _) = total(&|r, _| r.ts >= week_start);
         let bold = Style::default().add_modifier(Modifier::BOLD);
         let fp_line = |name: &'static str, u: Option<Usage>| {
             let Some(u) = u else {
@@ -1043,10 +1057,10 @@ impl View for UsageView {
         ]);
 
         let mut per_day: BTreeMap<NaiveDate, f64> = (0..30).map(|d| (since(d), 0.0)).collect();
-        for r in all() {
-            if let Some(c) = per_day.get_mut(&day(&r.ts)) {
+        for &(r, d, cost) in &all {
+            if let Some(c) = per_day.get_mut(&d) {
                 *c += if self.cli.priced() {
-                    r.usage.cost(&r.model).unwrap_or(0.0)
+                    cost
                 } else {
                     // Hundreds of tokens, so the ×100 below keeps them integers.
                     r.usage.total() as f64 / 100.0
@@ -1062,10 +1076,10 @@ impl View for UsageView {
         let from = PERIODS[self.period].2.map(since);
         let group = |key: &dyn Fn(&data::Rec) -> String| {
             let mut m: HashMap<String, (Usage, f64)> = HashMap::new();
-            for r in all().filter(|r| from.is_none_or(|f| day(&r.ts) >= f)) {
+            for &(r, _, cost) in all.iter().filter(|x| from.is_none_or(|f| x.1 >= f)) {
                 let e = m.entry(key(r)).or_default();
                 e.0.add(&r.usage);
-                e.1 += r.usage.cost(&r.model).unwrap_or(0.0);
+                e.1 += cost;
             }
             let mut v: Vec<_> = m.into_iter().map(|(k, (u, c))| (k, u, c)).collect();
             v.sort_by(|a, b| b.2.total_cmp(&a.2).then(b.1.total().cmp(&a.1.total())));

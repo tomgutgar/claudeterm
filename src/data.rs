@@ -403,6 +403,8 @@ pub struct Store {
     pub archived: Vec<Rec>,
     archive: HashMap<DayKey, Usage>,
     archive_path: Option<PathBuf>,
+    /// Day `archived` was last computed; None once `recs` changes.
+    synced: Option<NaiveDate>,
     /// Background commands by task id.
     pub shells: HashMap<String, Shell>,
     /// tool_use id → description of a background Bash not yet started.
@@ -502,6 +504,7 @@ impl Store {
             archived: Vec::new(),
             archive: HashMap::new(),
             archive_path: None,
+            synced: None,
             shells: HashMap::new(),
             pending_shells: HashMap::new(),
             agy: Default::default(),
@@ -519,7 +522,10 @@ impl Store {
         }
         self.live = live_sessions(&self.root);
         self.scan_projects();
-        self.sync_archive();
+        // Walks every reply: only when there's something new (or a new day).
+        if self.synced != Some(Local::now().date_naive()) {
+            self.sync_archive();
+        }
     }
 
     /// Claude Code deletes transcripts older than 30 days (`cleanupPeriodDays`)
@@ -528,6 +534,7 @@ impl Store {
     /// was deleted: the difference goes to `archived`.
     fn sync_archive(&mut self) {
         let today = Local::now().date_naive();
+        self.synced = Some(today);
         let mut now: HashMap<DayKey, Usage> = HashMap::new();
         for r in &self.recs {
             now.entry((local_day(r.ts), r.model.clone(), r.cwd.clone()))
@@ -820,12 +827,14 @@ impl Store {
             // Repeated: keep the one with the most output (the most complete).
             if usage.output > self.recs[i].usage.output {
                 self.recs[i].usage = usage;
+                self.synced = None;
             }
             return;
         }
         if !id.is_empty() {
             self.seen.insert(id, self.recs.len());
         }
+        self.synced = None;
         self.recs.push(Rec {
             ts,
             session: session.to_string(),
@@ -1303,6 +1312,10 @@ mod tests {
             .collect();
         got.sort();
         assert_eq!(got, vec![(7, "/q"), (100, "/p")]);
+        // A new reply makes the next refresh recompute it: /p isn't short anymore.
+        st.ingest(&line("m2", "2026-01-01T11:00:00Z", 100), "s", None);
+        st.refresh();
+        assert_eq!(st.archived.len(), 1);
     }
 
     #[test]
