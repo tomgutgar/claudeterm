@@ -113,10 +113,12 @@ fn s(v: impl Into<String>) -> String {
 pub fn short_path(p: &str) -> String {
     let h = platform::home();
     let h = h.to_string_lossy();
-    if !h.is_empty() && p.starts_with(&*h) {
-        format!("~{}", &p[h.len()..])
-    } else {
-        p.to_string()
+    match p.strip_prefix(&*h) {
+        // Not /home/me2 → ~2.
+        Some(rest) if !h.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
+            format!("~{rest}")
+        }
+        _ => p.to_string(),
     }
 }
 
@@ -1251,7 +1253,8 @@ impl View for UsageView {
 fn valid_session_id(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('-')
-        && id.chars()
+        && id
+            .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
@@ -1334,6 +1337,14 @@ mod tests {
         for bad in ["", "-flag", "a&calc", "a;rm", "a|b", "a b", "a/b"] {
             assert!(!valid_session_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn home_as_tilde() {
+        let h = platform::home().to_string_lossy().into_owned();
+        assert_eq!(short_path(&h), "~");
+        assert_eq!(short_path(&format!("{h}/x")), "~/x");
+        assert_eq!(short_path(&format!("{h}2/x")), format!("{h}2/x"));
     }
 
     #[test]

@@ -1048,12 +1048,18 @@ impl View for Hub {
                     Style::default().fg(Color::White),
                 );
             }
-            let rx = x.max(tree.x as i32);
-            let ry = (oy + p.y).max(tree.y as i32);
-            self.hits.push(
-                Rect::new(rx as u16, ry as u16, iw as u16, p.lines.len() as u16 + 1)
-                    .intersection(tree),
+            // Only the part on screen: empty if it's scrolled out.
+            let y = oy + p.y;
+            let (l, r) = (x.max(tree.x as i32), (x + iw).min(tree.right() as i32));
+            let (t, b) = (
+                y.max(tree.y as i32),
+                (y + p.lines.len() as i32 + 1).min(tree.bottom() as i32),
             );
+            self.hits.push(if l < r && t < b {
+                Rect::new(l as u16, t as u16, (r - l) as u16, (b - t) as u16)
+            } else {
+                Rect::default()
+            });
             self.ids.push(node.id.clone());
             self.parents.push(p.parent);
         }
@@ -1215,6 +1221,21 @@ mod tests {
             cli: None,
             children: Vec::new(),
         }
+    }
+
+    /// Nodes scrolled off the screen can't be clicked at its edge.
+    #[test]
+    fn offscreen_nodes_have_no_hit_area() {
+        let mut hub = Hub::default();
+        hub.root.children = (0..10)
+            .map(|i| leaf(&format!("s{i}"), Kind::Cli(Cli::Claude), false))
+            .collect();
+        hub.sel_id = "s9".into();
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        t.draw(|f| hub.draw(f, f.area())).unwrap();
+        // DFS order: 0 = this PC, 1 = the first session, 10 = the last.
+        assert!(hub.hits[1].is_empty(), "{:?}", hub.hits[1]);
+        assert!(!hub.hits[10].is_empty());
     }
 
     /// Every branch runs from under its parent to right above its child, and

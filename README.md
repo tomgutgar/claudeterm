@@ -132,6 +132,7 @@ A small **always-on-top** window with the logo and the 5-hour and weekly limits 
 "custom/claude": {
     "exec": "~/.cargo/bin/cct --waybar",
     "return-type": "json",
+    "escape": true, // session titles may contain & or <
     "interval": 3,
     "on-click": "kitty -e ~/.cargo/bin/cct"
 }
@@ -180,7 +181,7 @@ Download `cct` for Linux or Windows (x86_64) from the [releases page](https://gi
 
 ### From source
 
-You need Rust (rustup) ≥ 1.88.
+You need Rust (rustup) ≥ 1.89.
 
 ```bash
 cargo install --git https://github.com/tomgutgar/claudeterm   # puts `cct` in ~/.cargo/bin

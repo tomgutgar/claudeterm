@@ -117,7 +117,9 @@ impl ListView {
     }
 
     /// Multi-coloured rows; `id` is what actions use.
+    /// The selection stays on the same `id`, even if a refresh moves its row.
     pub fn set_items(&mut self, items: Vec<(Line<'static>, String)>) {
+        let selected = self.selected_id();
         self.items = items
             .into_iter()
             .map(|(line, id)| {
@@ -129,6 +131,9 @@ impl ListView {
                 }
             })
             .collect();
+        if let Some(i) = selected.and_then(|id| self.visible().iter().position(|r| r.id == id)) {
+            self.state.select(Some(i));
+        }
         self.clamp();
     }
 
@@ -262,6 +267,24 @@ mod tests {
         assert_eq!(super::row_at(a, 0, 50, 12), None); // bottom border
         assert_eq!(super::row_at(a, 20, 50, 5), Some(21)); // scrolled
         assert_eq!(super::row_at(a, 0, 2, 6), None); // below the last row
+    }
+
+    /// A new row above must not move the selection to another session.
+    #[test]
+    fn selection_follows_its_row() {
+        let rows = |ids: &[&str]| -> Vec<_> {
+            ids.iter()
+                .map(|id| (ratatui::text::Line::raw(id.to_string()), id.to_string()))
+                .collect()
+        };
+        let mut l = super::ListView::new();
+        l.set_items(rows(&["a", "b", "c"]));
+        l.state.select(Some(1));
+        l.set_items(rows(&["new", "a", "b", "c"]));
+        assert_eq!(l.selected_id().as_deref(), Some("b"));
+        // Its row is gone: stay at the same height, within the list.
+        l.set_items(rows(&["new", "a"]));
+        assert_eq!(l.selected_id().as_deref(), Some("a"));
     }
 
     #[test]

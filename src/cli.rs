@@ -150,8 +150,15 @@ pub fn statusline() -> Result<()> {
 /// (green < 50 %, orange < 80 %, red). Empty ring in grey.
 fn gauge(label: &str, pct: f64) -> String {
     const RING: [char; 9] = [
-        '\u{F0766}', '\u{F0A9E}', '\u{F0A9F}', '\u{F0AA0}', '\u{F0AA1}', '\u{F0AA2}',
-        '\u{F0AA3}', '\u{F0AA4}', '\u{F0AA5}',
+        '\u{F0766}',
+        '\u{F0A9E}',
+        '\u{F0A9F}',
+        '\u{F0AA0}',
+        '\u{F0AA1}',
+        '\u{F0AA2}',
+        '\u{F0AA3}',
+        '\u{F0AA4}',
+        '\u{F0AA5}',
     ];
     let (r, g, b) = match pct {
         p if p >= 80.0 => (255, 69, 58),
@@ -230,6 +237,23 @@ pub fn waybar() -> Result<()> {
 /// with `cargo install --git`, whose checkout is detached) let cargo fetch the
 /// latest commit from GitHub and rebuild.
 pub fn update() -> Result<()> {
+    // Windows won't overwrite a running .exe, but it does let you rename it.
+    let exe = std::env::current_exe()?;
+    let old = exe.with_extension("old.exe");
+    if cfg!(windows) {
+        let _ = fs::rename(&exe, &old);
+    }
+    let res = pull_and_install();
+    // No network, a build error…: don't leave the user without cct.
+    if cfg!(windows) && !exe.exists() {
+        let _ = fs::rename(&old, &exe);
+    }
+    res?;
+    println!("{}", tr("cct actualizado.", "cct updated."));
+    Ok(())
+}
+
+fn pull_and_install() -> Result<()> {
     use std::path::Path;
     use std::process::Command;
     let run = |cmd: &mut Command| -> Result<()> {
@@ -238,26 +262,32 @@ pub fn update() -> Result<()> {
         }
         Ok(())
     };
-    // Windows won't overwrite a running .exe, but it does let you rename it.
-    if cfg!(windows) {
-        let exe = std::env::current_exe()?;
-        let _ = fs::rename(&exe, exe.with_extension("old.exe"));
-    }
     let src = Path::new(env!("CARGO_MANIFEST_DIR"));
     let on_branch = Command::new("git")
         .args(["-C", &src.to_string_lossy(), "symbolic-ref", "-q", "HEAD"])
         .output()
         .is_ok_and(|o| o.status.success());
     if on_branch {
-        println!("{} {}", tr("Actualizando desde", "Updating from"), src.display());
-        run(Command::new("git").arg("-C").arg(src).args(["pull", "--ff-only"]))?;
-        run(Command::new("cargo").args(["install", "--locked", "--force", "--path"]).arg(src))?;
+        println!(
+            "{} {}",
+            tr("Actualizando desde", "Updating from"),
+            src.display()
+        );
+        run(Command::new("git")
+            .arg("-C")
+            .arg(src)
+            .args(["pull", "--ff-only"]))?;
+        run(Command::new("cargo")
+            .args(["install", "--locked", "--force", "--path"])
+            .arg(src))?;
     } else {
         run(Command::new("cargo").args([
-            "install", "--locked", "--force", "--git",
+            "install",
+            "--locked",
+            "--force",
+            "--git",
             "https://github.com/tomgutgar/claudeterm",
         ]))?;
     }
-    println!("{}", tr("cct actualizado.", "cct updated."));
     Ok(())
 }

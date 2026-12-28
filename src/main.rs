@@ -660,8 +660,9 @@ impl App {
                     )))
                     .wrap(Wrap { trim: false });
                 let max = p
+                    // Counts the borders too, like `area.height`.
                     .line_count(area.width.saturating_sub(2))
-                    .saturating_sub(area.height.saturating_sub(2) as usize);
+                    .saturating_sub(area.height as usize);
                 *scroll = (*scroll).min(max.min(u16::MAX as usize) as u16);
                 f.render_widget(Clear, area);
                 f.render_widget(p.scroll((*scroll, 0)), area);

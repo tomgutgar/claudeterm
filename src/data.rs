@@ -128,23 +128,30 @@ impl Usage {
 }
 
 /// $ per million tokens: (input, output, cache read). Cache writes cost 1.25×
-/// input (5 min) or 2× (1 h). Source: Anthropic's API pricing as of 2026-06-24.
+/// input (5 min) or 2× (1 h). Source: Anthropic's API pricing as of 2026-12-28.
 /// ponytail: hand-written table; a new model needs one more row here. Models
 /// not listed count tokens but no cost. Order: most specific first.
 const PRICES: &[(&str, f64, f64, f64)] = &[
+    ("fable-5-2", 8.0, 40.0, 0.20),
+    ("mythos-5-2", 8.0, 40.0, 0.20),
     ("fable-5-1", 10.0, 50.0, 0.25),
     ("mythos-5-1", 10.0, 50.0, 0.25),
     ("fable-5", 10.0, 50.0, 1.0),
     ("mythos-5", 10.0, 50.0, 1.0),
+    ("opus-5-6", 4.0, 20.0, 0.20),
     ("opus-5-5", 4.0, 20.0, 0.20),
     ("opus-5", 5.0, 25.0, 0.50),
     ("opus-4-8", 5.0, 25.0, 0.50),
     ("opus-4-7", 5.0, 25.0, 0.50),
     ("opus-4-6", 5.0, 25.0, 0.50),
     ("opus-4-5", 5.0, 25.0, 0.50),
+    ("sonnet-5-6", 2.0, 10.0, 0.10),
+    ("sonnet-5-5", 2.0, 10.0, 0.10),
     ("sonnet-5", 2.0, 10.0, 0.20),
     ("sonnet-4-6", 3.0, 15.0, 0.30),
     ("sonnet-4-5", 3.0, 15.0, 0.30),
+    // ponytail: prompts over 100k tokens cost 5× this; needs a per-request tier.
+    ("haiku-5-5", 0.10, 0.50, 0.01),
     ("haiku-4-5", 1.0, 5.0, 0.10),
 ];
 
@@ -225,7 +232,7 @@ pub fn context_window(model: &str) -> u64 {
     // ponytail: agy stores 256k as the window of every Gemini model it has
     // used so far; read it from the conversation if that stops being true.
     // ponytail: Kimi's wire log doesn't store the window; K2/K3 have 256k.
-    if model.contains("haiku") {
+    if model.contains("haiku") && !model.contains("haiku-5") {
         200_000
     } else if model.starts_with("gemini") || model.contains("kimi") {
         256_000
@@ -1244,7 +1251,13 @@ mod tests {
         // 5 + 25 + 0.5 + 6.25 + 10
         assert!((u.cost("claude-opus-5").unwrap() - 46.75).abs() < 1e-9);
         assert_eq!(price("claude-opus-5-5").unwrap().0, 4.0);
+        // Newer models must not fall into an older one's row ("opus-5").
+        assert_eq!(price("claude-opus-5-6"), Some((4.0, 20.0, 0.20)));
+        assert_eq!(price("claude-sonnet-5-6"), Some((2.0, 10.0, 0.10)));
+        assert_eq!(price("claude-fable-5-2"), Some((8.0, 40.0, 0.20)));
         assert!(u.cost("claude-unknown").is_none());
+        assert_eq!(context_window("claude-haiku-4-5"), 200_000);
+        assert_eq!(context_window("claude-haiku-5-5"), 1_000_000);
     }
 
     #[test]
